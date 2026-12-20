@@ -58,6 +58,16 @@ You can also drag a rectangle on the map to choose an exact area. Click outside 
 
 Another way to open the minimap is to hold the right mouse button on an empty part of the title bar for 0.4 seconds. A short right-click keeps the app’s usual menu.
 
+### Arrange windows on one screen
+
+Hover over **Arrange** in the upper right to preview a layout on the active window’s monitor. Click to edit it. Arrange needs at least two resizable windows and enough room for their minimum sizes and the configured gap.
+
+- Click **─** at the top right of a window in the minimap or editor to mark it for minimization. Review the remaining windows on that monitor before applying. Maximized windows appear on the map too. Clicking **─** on a maximized window affects only that window.
+- Right-click a window and select **Keep this window in place** to preserve its size and position. Other windows use the full work area and may overlap it.
+- **Undo edit** brings the last window back into the preview. **Cancel** or the panel’s **×** discards all edits.
+
+Nothing moves until you click **Apply layout**. Afterwards, **Undo** restores the whole group, including windows you minimized. Windows on other monitors and previously minimized windows stay untouched.
+
 ## Default controls
 
 Click **Undo** on the minimap to undo a move. Keyboard modifiers are optional while dragging.

@@ -130,9 +130,18 @@ internal static partial class Native
             var bounds=VisibleFrame(w,raw.Bounds);
             var clipped=Rectangle.Intersect(bounds,work);
             if(clipped.IsEmpty || clipped.Width<3 || clipped.Height<3)return true;
-            if(raw.Left<=work.Left+2 && raw.Right>=work.Right-2 && clipped.Top<=work.Top+2 && raw.Bottom>=work.Bottom-2)return false;
+            // Draw the window covering the work area, then stop at it. The
+            // automatic drag algorithm separately treats it as a background.
+            bool covers=raw.Left<=work.Left+2 && raw.Right>=work.Right-2 &&
+                clipped.Top<=work.Top+2 && raw.Bottom>=work.Bottom-2;
+            if(covers)
+            {
+                var cls=new System.Text.StringBuilder(80);
+                GetClassName(w,cls,cls.Capacity);
+                if(cls.ToString()=="WorkerW" || cls.ToString()=="Progman")return false;
+            }
             if(!result.Exists(t=>t.Area.Contains(clipped))) result.Add(new Position(w,bounds));
-            return true;
+            return !covers;
         },IntPtr.Zero);
         return result;
     }
@@ -301,8 +310,9 @@ internal sealed partial class DeskFit
         if(fromHold && map!=null) map.Capture=true;
     }
 
-    void MapAction(IntPtr w,Point p,MapCommand command,Rectangle to,IntPtr other)
+    void MapAction(IntPtr w,Point p,MapCommand command,Rectangle to,IntPtr other,Arrangement plan)
     {
+        if(command==MapCommand.Arrange) { Arrange(plan);return; }
         if(command==MapCommand.Undo) { Undo();return; }
         if(command==MapCommand.Standard)
         {

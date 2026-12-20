@@ -84,22 +84,31 @@ internal static partial class Native
         return match;
     }
 
+    internal static bool CanMinimize(IntPtr window)
+    {
+        return (GetWindowLong(window,-16) & 0x20000)!=0; // WS_MINIMIZEBOX
+    }
+
+    internal enum MinimizeAction { None, Minimize, Restore }
+
     internal sealed class Position
     {
         internal readonly IntPtr Window;
         internal readonly Rectangle Area;
         readonly bool keepGrip;
         readonly bool restoreNormal, restoreMax;
+        internal readonly MinimizeAction Minimize;
         readonly uint pid, thread;
 
         internal Position(IntPtr window, Rectangle area, bool protectBottom=false,
-            bool undoMaximize=false, bool wasMaximized=false)
+            bool undoMaximize=false, bool wasMaximized=false, MinimizeAction minimize=MinimizeAction.None)
         {
             Window = window;
             Area = area;
             keepGrip = protectBottom;
             restoreNormal=undoMaximize;
             restoreMax=wasMaximized;
+            Minimize=minimize;
             thread = GetWindowThreadProcessId(window, out pid);
         }
 
@@ -108,15 +117,37 @@ internal static partial class Native
             uint current;
             if (thread == 0 || thread != GetWindowThreadProcessId(Window, out current) ||
                 current != pid || Area.IsEmpty) return false;
+            if (Minimize==MinimizeAction.Restore && IsIconic(Window))
+                return IsWindowVisible(Window) && CanMove(Window) &&
+                    MonitorFromPoint(new Point(Area.Left+Area.Width/2,Area.Top+Area.Height/2),0)!=IntPtr.Zero;
+            if (Minimize==MinimizeAction.Minimize && !CanMinimize(Window))return false;
             if (!Available(Window) && !((restoreNormal || restoreMax) && IsZoomed(Window) &&
                 IsWindowVisible(Window) && !IsIconic(Window))) return false;
             return MonitorFromPoint(new Point(Area.Left + Area.Width/2, Area.Top + Area.Height/2),0) != IntPtr.Zero;
+        }
+
+        internal Position Rollback()
+        {
+            if(Minimize==MinimizeAction.Restore && IsIconic(Window))
+                return new Position(Window,Area,false,false,restoreMax,MinimizeAction.Minimize);
+            return new Position(Window,Frame(Window),false,false,IsZoomed(Window),
+                Minimize==MinimizeAction.Minimize ? MinimizeAction.Restore : MinimizeAction.None);
         }
 
         internal bool Move()
         {
             Rect raw;
             if (!Valid())return false;
+            if (Minimize==MinimizeAction.Minimize)
+            {
+                ShowWindow(Window,6); // SW_MINIMIZE
+                return IsIconic(Window);
+            }
+            if (Minimize==MinimizeAction.Restore && IsIconic(Window))
+            {
+                ShowWindow(Window,restoreMax?3:9);
+                if(IsIconic(Window))return false;
+            }
             if (restoreNormal && IsZoomed(Window)) ShowWindow(Window,9);
             if (restoreMax && IsZoomed(Window)) return true;
             if (!GetWindowRect(Window, out raw)) return false;
@@ -133,6 +164,89 @@ internal static partial class Native
             if (ok && restoreMax)ShowWindow(Window,3);
             return ok;
         }
+    }
+}
+
+// Keep the exact set of windows shown in the preview until the click.
+internal sealed class Arrangement
+{
+    internal enum Choice { Tile, Exclude, Minimize }
+    internal Rectangle Work;
+    internal Native.Position[] Before;
+    internal Rectangle[] Targets;
+    internal bool Maximized;
+    internal Choice[] Choices;
+    readonly Stack<int> changes=new Stack<int>();
+    Rectangle[] limits;
+    Size[] minimum;
+    int spacing;
+    internal bool CanRevert { get { return changes.Count>0; } }
+    internal int Count(Choice choice) { return Array.FindAll(Choices,c=>c==choice).Length; }
+
+    // Keep original indices stable even when the source window is removed.
+    bool Reflow()
+    {
+        var keep=new List<int>();
+        for(int i=0;i<Before.Length;i++)if(Choices[i]==Choice.Tile)keep.Add(i);
+        var next=new Rectangle[Before.Length];
+        if(keep.Count==1 && Before.Length==1)next[0]=Before[0].Area;
+        else if(keep.Count==1)
+        {
+            int i=keep[0];
+            if(limits[i].Width<minimum[i].Width || limits[i].Height<minimum[i].Height)return false;
+            next[i]=limits[i];
+        }
+        else if(keep.Count>1)
+        {
+            var cells=Layout.Arrange(Work,keep.ConvertAll(i=>Before[i].Area).ToArray(),
+                keep.ConvertAll(i=>minimum[i]).ToArray(),keep.ConvertAll(i=>limits[i]).ToArray(),spacing);
+            if(cells==null)return false;
+            for(int i=0;i<keep.Count;i++)next[keep[i]]=cells[i];
+        }
+        Targets=next;
+        return true;
+    }
+
+    internal bool Remove(int index,Choice choice)
+    {
+        if(Choices[index]!=Choice.Tile || choice==Choice.Tile)return false;
+        Choices[index]=choice;
+        if(!Reflow()){Choices[index]=Choice.Tile;return false;}
+        changes.Push(index);
+        return true;
+    }
+
+    internal void Revert()
+    {
+        if(!CanRevert)return;
+        Choices[changes.Pop()]=Choice.Tile;
+        Reflow();
+    }
+
+    internal static Arrangement Create(IntPtr source,Rectangle original,bool zoomed,Rectangle work,
+        List<Native.Position> windows,int gap,bool allowSingle=false)
+    {
+        var items=new List<Native.Position>{new Native.Position(source,original,false,false,zoomed)};
+        foreach(var item in windows)
+        {
+            if(item.Window!=source && item.Valid() && Screen.FromHandle(item.Window).WorkingArea==work &&
+                Native.GetAncestor(item.Window,3)==item.Window) items.Add(item);
+        }
+        if(items.Count<2 && !allowSingle)return null;
+        var limits=new Rectangle[items.Count];
+        var minimum=new Size[items.Count];
+        for(int i=0;i<items.Count;i++)
+        {
+            var item=items[i];
+            Native.Rect raw;
+            var min=Native.Minimum(item.Window);
+            if(min.IsEmpty || !Native.GetWindowRect(item.Window,out raw))return null;
+            minimum[i]=new Size(Math.Max(160,min.Width),Math.Max(100,min.Height));
+            limits[i]=Native.KeepGrip(work,item.Area.Left-raw.Left,raw.Right-item.Area.Right,raw.Bottom-item.Area.Bottom);
+        }
+        var plan=new Arrangement{Work=work,Before=items.ToArray(),Maximized=zoomed,
+            limits=limits,minimum=minimum,spacing=gap,Choices=new Choice[items.Count]};
+        return plan.Reflow()?plan:null;
     }
 }
 
@@ -168,6 +282,54 @@ internal sealed partial class DeskFit
         if (history.Count > 10) history.RemoveAt(0);
     }
 
+    void Arrange(Arrangement plan)
+    {
+        if(plan==null)return;
+        var source=plan.Before[0].Window;
+        var previous=new List<Native.Position>();
+        var next=new List<Native.Position>();
+        for(int i=0;i<plan.Before.Length;i++)
+        {
+            if(plan.Choices[i]==Arrangement.Choice.Exclude)continue;
+            var item=plan.Before[i];
+            if(!item.Valid() || Native.Frame(item.Window)!=item.Area ||
+               Native.IsZoomed(item.Window)!=(i==0 && plan.Maximized) ||
+               (plan.Choices[i]==Arrangement.Choice.Minimize && !Native.CanMinimize(item.Window)) ||
+               Screen.FromHandle(item.Window).WorkingArea!=plan.Work)
+            {
+                Notice(Ui.T("窓の状態が変わりました。ミニマップを開き直してください。",
+                    "Windows changed. Reopen the minimap to arrange them."));
+                return;
+            }
+        }
+        bool restoreSource=plan.Maximized && plan.Choices[0]==Arrangement.Choice.Tile;
+        if(restoreSource)Native.ShowWindow(source,9);
+        IntPtr focus=IntPtr.Zero;
+        for(int i=0;i<plan.Before.Length;i++)
+        {
+            if(plan.Choices[i]!=Arrangement.Choice.Tile)continue;
+            var item=plan.Before[i];
+            if(focus==IntPtr.Zero)focus=item.Window;
+            if(i==0 && restoreSource)
+                item=new Native.Position(source,Native.Frame(source),false,false,true);
+            else if(item.Area==plan.Targets[i])continue;
+            previous.Add(item);
+            next.Add(new Native.Position(item.Window,plan.Targets[i],true));
+        }
+        // Apply minimizes last, in the same undo group as the tiled windows.
+        for(int i=0;i<plan.Before.Length;i++)
+        {
+            if(plan.Choices[i]!=Arrangement.Choice.Minimize)continue;
+            var item=plan.Before[i];
+            bool max=i==0 && plan.Maximized;
+            previous.Add(new Native.Position(item.Window,item.Area,false,false,max,Native.MinimizeAction.Restore));
+            next.Add(new Native.Position(item.Window,item.Area,false,false,max,Native.MinimizeAction.Minimize));
+        }
+        if(next.Count>0 && MoveTogether(next.ToArray()))Remember(previous.ToArray());
+        else if(restoreSource)Native.ShowWindow(source,3);
+        if(focus!=IntPtr.Zero)Native.SetForegroundWindow(focus);
+    }
+
     bool MoveTogether(Native.Position[] targets)
     {
         correction.Stop();
@@ -175,7 +337,7 @@ internal sealed partial class DeskFit
         var rollback = new List<Native.Position>();
         foreach (var item in targets)
         {
-            var current = new Native.Position(item.Window, Native.Frame(item.Window));
+            var current = item.Rollback();
             if (!item.Move())
             {
                 foreach (var old in rollback) old.Move();
@@ -196,7 +358,7 @@ internal sealed partial class DeskFit
         // Different monitor scale factors can change the invisible border after the move.
         if (held || Native.Pressed(1) || Native.Pressed(2)) return;
         foreach (var target in pending)
-            target.Move();
+            if(target.Minimize==Native.MinimizeAction.None)target.Move();
     }
 
     void Undo()

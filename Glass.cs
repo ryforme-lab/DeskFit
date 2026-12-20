@@ -15,7 +15,7 @@ internal sealed partial class MiniMap
 
     Bitmap frost, surface;
     Point shine;
-    bool dark;
+    bool dark,showingArrangement;
     Color ink, muted;
     static readonly Color Snow=Color.White, Ocean=Color.FromArgb(20,41,73);
     static readonly Color Blue=Color.FromArgb(17,117,253), Mint=Color.FromArgb(19,193,143);
@@ -212,21 +212,35 @@ internal sealed partial class MiniMap
             dark?Color.FromArgb(205,20,78,91):Color.FromArgb(185,101,221,188),6);
         var state=g.Save();
         using(var clip=Round(r,rad))g.SetClip(clip,CombineMode.Intersect);
-        if(d.EmptyLabel.Width>U(50) && d.EmptyLabel.Height>U(30))
+        bool arranging=showingArrangement && d.Work==arrangement.Work;
+        if(!arranging && d.EmptyLabel.Width>U(50) && d.EmptyLabel.Height>U(30))
             TextIn(g,Ui.T("空き","Free"),regular,dark?Color.FromArgb(196,255,240):Color.FromArgb(10,89,78),d.EmptyLabel);
         for(int i=d.Windows.Count-1;i>=0;i--)
         {
             var t=d.Windows[i];
-            DrawWindow(g,d.Project(t.Area),t.Window,false);
+            Rectangle area=t.Area;
+            if(arranging)
+            {
+                int index=Array.FindIndex(arrangement.Before,item=>item.Window==t.Window);
+                if(index>=0)area=arrangement.Targets[index];
+            }
+            DrawWindow(g,d.Project(area),t.Window,false);
         }
-        Rectangle self=d.Project(original);
-        if(!self.IsEmpty && !zoomed)DrawWindow(g,self,source,true);
+        Rectangle self=d.Project(showingArrangement?arrangement.Targets[0]:original);
+        if(!self.IsEmpty)DrawWindow(g,self,source,true);
         g.Restore(state);
         Rim(g,r,rad,225);
-        if(zoomed && !self.IsEmpty)
+        if(zoomed && !arranging && !self.IsEmpty)
             using(var p=Round(r,rad))using(var pen=new Pen(Blue,U(2)))g.DrawPath(pen,p);
         if(r.Width<U(100)||r.Height<U(54))return;
         int tagWidth=Math.Min(r.Width-U(14),U(159));
+        if(!showingArrangement)
+            foreach(var button in mapButtons)
+                if(button.Screen==d && button.Box.Top<r.Top+U(32))
+                    tagWidth=Math.Min(tagWidth,button.Box.Left-r.Left-U(13));
+        if(tagWidth<U(86))return;
+        bool compact=tagWidth<U(152);
+        if(compact)tagWidth=U(86);
         Rectangle tag=new Rectangle(r.Left+U(7),r.Top+U(6),tagWidth,U(23));
         Lens(g,tag,U(12),Color.FromArgb(210,53,72,95),Color.FromArgb(222,16,39,64),2);
         using(var pen=new Pen(Snow,Math.Max(1f,(float)scale)))
@@ -235,7 +249,8 @@ internal sealed partial class MiniMap
             using(var monitor=Round(new Rectangle(x,y,U(12),U(8)),U(1)))g.DrawPath(pen,monitor);
             g.DrawLine(pen,x+U(3),y+U(10),x+U(9),y+U(10));
         }
-        TextIn(g,d.Label,small,Snow,new Rectangle(tag.X+U(25),tag.Y,tag.Width-U(30),tag.Height));
+        string label=compact?d.Label.Substring(0,d.Label.IndexOf("   ",StringComparison.Ordinal)):d.Label;
+        TextIn(g,label,small,Snow,new Rectangle(tag.X+U(25),tag.Y,tag.Width-U(30),tag.Height));
     }
 
     void Backdrop(Graphics g,int width,int height)
@@ -261,8 +276,14 @@ internal sealed partial class MiniMap
         using(var inner=new Pen(Tint(dark?Snow:Ocean,dark?13:10),U(7)))
         using(var frame=Round(ClientRectangle,U(28)))g.DrawPath(inner,frame);
         Lens(g,new Rectangle(U(17),U(13),U(40),U(40)),U(13),Tint(Snow,224),Tint(Snow,150),4);
-        g.DrawIcon(icons[source],new Rectangle(U(24),U(20),U(26),U(26)));
-        TextIn(g,Ui.T(names[source]+" の配置先","Place "+names[source]),strong,ink,new Rectangle(U(69),0,width-U(132),U(66)),true);
+        g.DrawIcon(icons[editor==null?source:arrangement.Before[0].Window],new Rectangle(U(24),U(20),U(26),U(26)));
+        if(editor!=null)
+        {
+            DrawEditor(g,width,height);
+            Rim(g,ClientRectangle,U(28),248);
+            return;
+        }
+        TextIn(g,Ui.T(names[source]+" の配置先","Place "+names[source]),strong,ink,new Rectangle(U(69),0,actions[ArrangeButton].Left-U(78),U(66)),true);
         foreach(var d in screens)Monitor(g,d);
         int row=height-U(134);
         Color[] colors={Blue,Mint,dark?Color.FromArgb(180,198,225):Color.FromArgb(101,121,153),Amber};
@@ -276,6 +297,61 @@ internal sealed partial class MiniMap
             TextIn(g,keys[i],small,ink,new Rectangle(x+U(17),row,U(80),U(30)),true);
         }
         Rim(g,ClientRectangle,U(28),248);
+    }
+
+    void DrawEditor(Graphics g,int width,int height)
+    {
+        TextIn(g,Ui.T("自動整理","Arrange"),strong,ink,new Rectangle(U(69),0,U(104),U(66)),true);
+        TextIn(g,editor.Label,regular,muted,new Rectangle(U(168),0,width-U(235),U(66)));
+        var map=editor.Map;
+        Lens(g,map,U(16),Color.FromArgb(163,39,133,128),Color.FromArgb(190,20,78,91),5);
+        for(int i=0;i<arrangement.Before.Length;i++)
+        {
+            if(arrangement.Choices[i]!=Arrangement.Choice.Tile)continue;
+            DrawWindow(g,editor.Project(arrangement.Targets[i]),arrangement.Before[i].Window,i==0);
+        }
+        Rim(g,map,U(16),210);
+        int tiled=arrangement.Count(Arrangement.Choice.Tile);
+        int minimized=arrangement.Count(Arrangement.Choice.Minimize);
+        int kept=arrangement.Count(Arrangement.Choice.Exclude);
+        if(tiled==0)
+        {
+            string message=Ui.T("並べる窓はありません","No windows to arrange");
+            if(minimized==1)
+            {
+                int i=Array.IndexOf(arrangement.Choices,Arrangement.Choice.Minimize);
+                string name=names[arrangement.Before[i].Window];
+                message=Ui.T(name+" を最小化する予定です","Minimize "+name+" on apply");
+            }
+            TextIn(g,message,regular,Snow,map);
+        }
+        string status=Ui.T("配置 "+tiled+" 枚　　最小化予定 "+minimized+" 枚　　位置を維持 "+kept+" 枚",
+            "Arrange  "+tiled+"     ·     Minimize  "+minimized+"     ·     Keep in place  "+kept);
+        TextIn(g,status,regular,ink,new Rectangle(U(10),height-U(134),width-U(20),U(30)));
+    }
+
+    void DrawKeepMenu(Graphics g)
+    {
+        var tile=editor.Project(arrangement.Targets[menuTile]);
+        tile.Inflate(-U(2),-U(2));
+        if(tile.Width>1 && tile.Height>1)
+            using(var edge=new Pen(Amber,Math.Max(1,U(2))))
+            using(var path=Round(tile,U(12)))g.DrawPath(edge,path);
+        bool active=hoverControl==1;
+        Lens(g,keepMenu,U(13),active?Color.FromArgb(53,156,255):Color.FromArgb(250,50,71,100),
+            active?Color.FromArgb(19,92,225):Color.FromArgb(252,18,39,65),6);
+        TextIn(g,Ui.T("この窓は今の位置に残す","Keep this window in place"),regular,Snow,keepMenu);
+    }
+
+    void DrawMinimize(Graphics g,Rectangle r,bool active,bool enabled)
+    {
+        Lens(g,r,r.Height/2,active?Color.FromArgb(53,156,255):Color.FromArgb(215,51,76,105),
+            active?Color.FromArgb(19,92,225):Color.FromArgb(222,18,40,67),2);
+        using(var pen=new Pen(Tint(Snow,enabled?255:100),Math.Max(1,U(2))))
+        {
+            int y=r.Top+r.Height/2;
+            g.DrawLine(pen,r.Left+U(7),y,r.Right-U(7),y);
+        }
     }
 
     void Symbol(Graphics g,int i,int center,int y,Color color)
@@ -308,6 +384,12 @@ internal sealed partial class MiniMap
             {
                 using(var brush=new SolidBrush(color))for(int j=-1;j<=1;j++)g.FillEllipse(brush,j*5-1.35f,-1.35f,2.7f,2.7f);
             }
+            else if(i==ArrangeButton)
+            {
+                g.DrawRectangle(pen,-7,-6,5,12);
+                g.DrawRectangle(pen,2,-6,5,4);
+                g.DrawRectangle(pen,2,2,5,4);
+            }
             else {g.DrawLine(pen,-5,-5,5,5);g.DrawLine(pen,5,-5,-5,5);}
         }
         g.Restore(state);
@@ -315,8 +397,8 @@ internal sealed partial class MiniMap
 
     void DrawAction(Graphics g,int i)
     {
-        bool disabled=i==2 && !canUndo;
-        bool active=i==hot && !disabled;
+        bool disabled=Disabled(i);
+        bool active=(i==hot || (editor!=null && i==ArrangeButton)) && !disabled;
         var r=actions[i];
         var text=disabled ? (dark?Color.FromArgb(158,172,190):Color.FromArgb(98,112,132)) : active?Snow:ink;
         Color top=active?(i==4?Color.FromArgb(255,125,112):Color.FromArgb(53,156,255)):Tint(Snow,dark?55:187);
@@ -324,6 +406,7 @@ internal sealed partial class MiniMap
         if(disabled){top=Tint(Snow,38);bottom=Tint(Snow,18);}
         Lens(g,r,r.Height/2,top,bottom,disabled?0:3);
         if(i==4){Symbol(g,i,r.Left+r.Width/2,r.Top+r.Height/2,text);return;}
+        if(editor!=null && i==3){TextIn(g,labels[i],regular,text,r);return;}
         int labelWidth=(int)Math.Ceiling(g.MeasureString(labels[i],regular,Int32.MaxValue,StringFormat.GenericTypographic).Width);
         int labelLeft=r.X+(r.Width-labelWidth-U(22))/2;
         Symbol(g,i,labelLeft+U(8),r.Y+r.Height/2,text);
@@ -335,8 +418,10 @@ internal sealed partial class MiniMap
         var g=e.Graphics;
         int width=ClientSize.Width,height=ClientSize.Height;
         if(width<=0 || height<=0)return;
-        if(surface==null || surface.Size!=ClientSize)
+        bool showPlan=editor==null && hot==ArrangeButton && arrangement!=null;
+        if(surface==null || surface.Size!=ClientSize || showingArrangement!=showPlan)
         {
+            showingArrangement=showPlan;
             if(surface!=null)surface.Dispose();
             surface=new Bitmap(width,height,PixelFormat.Format32bppRgb);
             using(var baseLayer=Graphics.FromImage(surface))
@@ -364,6 +449,23 @@ internal sealed partial class MiniMap
                 Rim(g,r,radius,210);
             }
         TextIn(g,hint,regular,muted,new Rectangle(U(12),height-U(103),width-U(24),U(29)));
-        for(int i=0;i<actions.Count;i++)DrawAction(g,i);
+        if(editor==null)
+        {
+            if(!showingArrangement && !drawing)
+                foreach(var button in mapButtons)DrawMinimize(g,button.Box,button==overMinimize,true);
+        }
+        else
+        {
+            for(int i=0;i<arrangement.Targets.Length;i++)
+            {
+                if(arrangement.Choices[i]!=Arrangement.Choice.Tile)continue;
+                var tile=editor.Project(arrangement.Targets[i]);
+                var box=MinimizeBounds(tile,editor.Map);
+                if(!tile.Contains(box) && i!=hoverTile)continue;
+                DrawMinimize(g,box,i==hoverTile && hoverControl==0,Native.CanMinimize(arrangement.Before[i].Window));
+            }
+            if(menuTile>=0)DrawKeepMenu(g);
+        }
+        for(int i=0;i<actions.Count;i++)if(!actions[i].IsEmpty)DrawAction(g,i);
     }
 }

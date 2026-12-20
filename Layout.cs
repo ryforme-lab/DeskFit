@@ -4,6 +4,62 @@ using System.Drawing;
 
 internal static class Layout
 {
+    // Split the long axis into bands. Divide each band separately so odd
+    // window counts leave no empty cells. Keep the existing spatial order.
+    internal static Rectangle[] Arrange(Rectangle work,Rectangle[] current,Size[] minimum,
+        Rectangle[] limits,int gap)
+    {
+        int n=current.Length;
+        if(n<2)return null;
+        bool wide=work.Width>=work.Height;
+        int length=wide?work.Width:work.Height, depth=wide?work.Height:work.Width;
+        int[] order=new int[n];
+        for(int i=0;i<n;i++)order[i]=i;
+        Comparison<int> byX=(a,b)=>(current[a].Left+current[a].Right).CompareTo(current[b].Left+current[b].Right);
+        Comparison<int> byY=(a,b)=>(current[a].Top+current[a].Bottom).CompareTo(current[b].Top+current[b].Bottom);
+        Array.Sort(order,wide?byX:byY);
+        var withinBand=Comparer<int>.Create(wide?byY:byX);
+        bool nearStart=Array.IndexOf(order,0)<n/2;
+        Rectangle[] best=null;
+        double bestScore=double.MaxValue;
+        for(int bands=1;bands<=n;bands++)
+        {
+            if((length+gap)/bands-gap<1)break;
+            var trial=new Rectangle[n];
+            var indices=(int[])order.Clone();
+            int start=0;
+            double score=0;
+            // Put the larger cells on the source side of the monitor.
+            for(int b=0;b<bands && score<bestScore;b++)
+            {
+                int rank=nearStart?bands-1-b:b;
+                int count=n/bands+(rank<n%bands?1:0);
+                Array.Sort(indices,start,count,withinBand);
+                int left=b*(length+gap)/bands, right=(b+1)*(length+gap)/bands-gap;
+                for(int k=0;k<count;k++)
+                {
+                    int top=k*(depth+gap)/count, bottom=(k+1)*(depth+gap)/count-gap;
+                    var cell=wide?Rectangle.FromLTRB(left,top,right,bottom):Rectangle.FromLTRB(top,left,bottom,right);
+                    cell.Offset(work.Location);
+                    int i=indices[start+k];
+                    cell=Rectangle.Intersect(cell,limits[i]);
+                    if(cell.Width<minimum[i].Width || cell.Height<minimum[i].Height)
+                    {
+                        score=double.MaxValue;
+                        break;
+                    }
+                    trial[i]=cell;
+                    // Prefer usable, roughly 4:3 panes over tall or shallow strips.
+                    double error=Math.Log(0.75*cell.Width/cell.Height);
+                    score+=error*error;
+                }
+                start+=count;
+            }
+            if(score<bestScore){bestScore=score;best=trial;}
+        }
+        return best;
+    }
+
     internal static bool Enabled(IntPtr source, IntPtr destination, bool force, bool skip, bool auto = true)
     {
         return !skip && source != IntPtr.Zero && destination != IntPtr.Zero &&
