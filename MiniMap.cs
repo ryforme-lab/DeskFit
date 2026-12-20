@@ -60,7 +60,7 @@ internal sealed partial class MiniMap : Form
     readonly Rectangle original;
     readonly bool zoomed,canUndo;
     readonly Size minimum;
-    readonly int border;
+    readonly int border, bottomGrip;
     readonly double scale;
     readonly Font regular,strong,small;
     readonly string[] labels;
@@ -87,6 +87,7 @@ internal sealed partial class MiniMap : Form
         zoomed=Native.IsZoomed(source);
         Native.Rect raw;
         border=Native.GetWindowRect(source,out raw) && !zoomed ? Math.Max(0,raw.Bottom-original.Bottom) : 0;
+        bottomGrip=Native.BottomGrip(source,original,border);
         Size min=Native.Minimum(source);
         minimum=new Size(Math.Max(160,min.Width),Math.Max(100,min.Height));
         labels=new[]{zoomed?Ui.T("元のサイズ","Restore"):Ui.T("最大化","Maximize"),Ui.T("中央配置","Center"),Ui.T("元に戻す","Undo"),Ui.T("標準メニュー","Menu"),"×",Ui.T("自動整理","Arrange")};
@@ -409,7 +410,7 @@ internal sealed partial class MiniMap : Form
             var area=Rectangle.FromLTRB(Math.Min(a.X,b.X),Math.Min(a.Y,b.Y),Math.Max(a.X,b.X),Math.Max(a.Y,b.Y));
             if(area.Width>=minimum.Width && area.Height>=minimum.Height)
             {
-                selected=Native.KeepGrip(area,border);
+                selected=Native.KeepGrip(area,border,border,bottomGrip);
                 hint=Ui.T("指定した範囲に配置   ","Place in selected area   ")+selected.Width+" × "+selected.Height;
             }
             else hint=Ui.T("もう少し広い範囲を指定してください","Select a slightly larger area");
@@ -420,18 +421,19 @@ internal sealed partial class MiniMap : Form
             var tile=display.Windows.Find(t=>t.Area.Contains(at));
             if(tile!=null && !original.Contains(at))
             {
-                if(settings.Swap && tile.Valid() && tile.Area.Width>=minimum.Width && tile.Area.Height>=minimum.Height)
+                if(settings.Swap && tile.Valid(true) && tile.Area.Width>=minimum.Width && tile.Area.Height>=minimum.Height)
                 {
                     selected=tile.Area;
                     swapTarget=tile.Window;
                     hint=display.Label+Ui.T("   ・   "+names[tile.Window]+" と交換","   ·   Swap with "+names[tile.Window]);
                 }
+                else if(!settings.Swap)hint=Ui.T("設定でウィンドウの交換を有効にしてください","Enable window swapping in Settings");
                 else hint=Ui.T("この窓とは交換できません","Can't swap with this window");
             }
             else
             {
                 selected=global::Layout.Find(display.Work,new List<Rectangle>(display.Blockers),at,minimum,null,settings.Gap);
-                selected=Native.KeepGrip(selected,border);
+                selected=Native.KeepGrip(selected,border,border,bottomGrip);
                 hint=display.Label+Ui.T("   ・   ","   ·   ")+(selected.IsEmpty?Ui.T("空きなし","No free space"):selected.Width+" × "+selected.Height);
             }
         }
@@ -443,7 +445,7 @@ internal sealed partial class MiniMap : Form
         if(selected.IsEmpty || !settings.Preview)preview.Hide();
         else
         {
-            preview.Display(Native.KeepGrip(selected,border),swapTarget!=IntPtr.Zero);
+            preview.Display(Native.KeepGrip(selected,border,border,bottomGrip),swapTarget!=IntPtr.Zero);
             // Keep the chooser above the translucent preview.
             BringToFront();
         }

@@ -326,7 +326,16 @@ internal sealed partial class DeskFit
             Native.SetForegroundWindow(w);
             return;
         }
-        if(other!=IntPtr.Zero && (!Native.Available(other) || Native.Frame(other)!=to))return;
+        if(other!=IntPtr.Zero)
+        {
+            if(!options.Swap || !Native.Available(w,true) || !Native.Available(other,true) ||
+                Native.Frame(other)!=to)return;
+            if(Native.IsZoomed(w) || Native.IsZoomed(other))
+            {
+                SwapMaximized(w,other);
+                return;
+            }
+        }
         bool maximized=Native.IsZoomed(w);
         if(maximized)Native.ShowWindow(w,9);
         if(!Native.Available(w))return;

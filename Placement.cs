@@ -13,22 +13,28 @@ internal static partial class Native
             VisibleFrame(w, rect.Bounds) : Rectangle.Empty;
     }
 
-    internal static bool Available(IntPtr w)
+    internal static bool Available(IntPtr w,bool allowMaximized=false)
     {
         int hidden;
         return w != IntPtr.Zero && CanMove(w) && IsWindowVisible(w) &&
-            !IsIconic(w) && !IsZoomed(w) &&
+            !IsIconic(w) && (allowMaximized || !IsZoomed(w)) &&
             (DwmGetWindowAttribute(w, 14, out hidden, 4) != 0 || hidden == 0);
     }
 
-    internal static Rectangle KeepGrip(Rectangle area, int border)
+    // Some windows accept a bottom resize inside their visible frame. Require
+    // one logical pixel there, or keep the full outside grip above the taskbar.
+    internal static int BottomGrip(IntPtr w, Rectangle frame, int border)
     {
-        return KeepGrip(area, border, border, border);
+        if (border <= 0 || border > 64 || frame.IsEmpty || IsZoomed(w)) return border;
+        int x = frame.Left + frame.Width / 2;
+        int rows = (int)((Math.Max(96U, GetDpiForWindow(w)) + 95) / 96);
+        for (int i = 1; i <= rows; i++)
+            if (ResizeEdge(w, new Point(x, frame.Bottom - i)) != Edge.Bottom) return border;
+        return 0;
     }
 
-    // The resize grips lie outside the visible frame. Keep them where the pointer
-    // can reach: above the taskbar, and inside the desktop on a side that has no
-    // neighboring monitor.
+    // Keep external grips above the taskbar and inside the desktop on a side
+    // that has no neighboring monitor.
     internal static Rectangle KeepGrip(Rectangle area, int left, int right, int bottom)
     {
         if (area.IsEmpty) return area;
@@ -61,8 +67,10 @@ internal static partial class Native
     {
         Rect raw;
         Rectangle destination = Frame(Beneath(w,p));
-        return GetWindowRect(w,out raw) ? KeepGrip(destination,raw.Bottom-VisibleFrame(w,raw.Bounds).Bottom)
-                                        : Rectangle.Empty;
+        if (destination.IsEmpty || !GetWindowRect(w,out raw)) return Rectangle.Empty;
+        Rectangle frame = VisibleFrame(w,raw.Bounds);
+        int border = raw.Bottom - frame.Bottom;
+        return KeepGrip(destination,border,border,BottomGrip(w,frame,border));
     }
 
     // EnumWindows visits top-level windows in z-order, including the moving window.
@@ -91,6 +99,16 @@ internal static partial class Native
 
     internal enum MinimizeAction { None, Minimize, Restore }
 
+    [StructLayout(LayoutKind.Sequential)]
+    struct WindowPlacement
+    {
+        public int Length, Flags, Show;
+        public Point Min, Max;
+        public Rect Normal;
+    }
+    [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr w,ref WindowPlacement placement);
+    [DllImport("user32.dll")] static extern bool SetWindowPlacement(IntPtr w,ref WindowPlacement placement);
+
     internal sealed class Position
     {
         internal readonly IntPtr Window;
@@ -99,6 +117,23 @@ internal static partial class Native
         readonly bool restoreNormal, restoreMax;
         internal readonly MinimizeAction Minimize;
         readonly uint pid, thread;
+        WindowPlacement maximizedSlot;
+        internal bool IsSwapSlot {get {return maximizedSlot.Length!=0;}}
+
+        // Preserve the OS restore rectangle in workspace coordinates. Temporarily
+        // unmaximizing just to read it can resize the app on a high-DPI monitor.
+        internal static Position SwapSlot(IntPtr window,IntPtr slot,bool protect)
+        {
+            bool max=IsZoomed(slot);
+            var result=new Position(window,Frame(slot),protect,true,max);
+            if(max)
+            {
+                result.maximizedSlot.Length=Marshal.SizeOf(typeof(WindowPlacement));
+                if(!GetWindowPlacement(slot,ref result.maximizedSlot) || result.maximizedSlot.Show!=3)
+                    return null;
+            }
+            return result;
+        }
 
         internal Position(IntPtr window, Rectangle area, bool protectBottom=false,
             bool undoMaximize=false, bool wasMaximized=false, MinimizeAction minimize=MinimizeAction.None)
@@ -112,7 +147,7 @@ internal static partial class Native
             thread = GetWindowThreadProcessId(window, out pid);
         }
 
-        internal bool Valid()
+        internal bool Valid(bool allowMaximized=false)
         {
             uint current;
             if (thread == 0 || thread != GetWindowThreadProcessId(Window, out current) ||
@@ -121,16 +156,17 @@ internal static partial class Native
                 return IsWindowVisible(Window) && CanMove(Window) &&
                     MonitorFromPoint(new Point(Area.Left+Area.Width/2,Area.Top+Area.Height/2),0)!=IntPtr.Zero;
             if (Minimize==MinimizeAction.Minimize && !CanMinimize(Window))return false;
-            if (!Available(Window) && !((restoreNormal || restoreMax) && IsZoomed(Window) &&
+            if (!Available(Window,allowMaximized) && !((restoreNormal || restoreMax) && IsZoomed(Window) &&
                 IsWindowVisible(Window) && !IsIconic(Window))) return false;
             return MonitorFromPoint(new Point(Area.Left + Area.Width/2, Area.Top + Area.Height/2),0) != IntPtr.Zero;
         }
 
         internal Position Rollback()
         {
+            if(restoreNormal && IsZoomed(Window))return SwapSlot(Window,Window,false);
             if(Minimize==MinimizeAction.Restore && IsIconic(Window))
                 return new Position(Window,Area,false,false,restoreMax,MinimizeAction.Minimize);
-            return new Position(Window,Frame(Window),false,false,IsZoomed(Window),
+            return new Position(Window,Frame(Window),false,restoreMax,IsZoomed(Window),
                 Minimize==MinimizeAction.Minimize ? MinimizeAction.Restore : MinimizeAction.None);
         }
 
@@ -148,6 +184,17 @@ internal static partial class Native
                 ShowWindow(Window,restoreMax?3:9);
                 if(IsIconic(Window))return false;
             }
+            if(maximizedSlot.Length!=0)
+            {
+                string screen=Screen.FromRectangle(Area).DeviceName;
+                if(IsZoomed(Window) && Screen.FromHandle(Window).DeviceName==screen)return true;
+                var placement=maximizedSlot;
+                placement.Show=1; // Place the normal window on the destination first.
+                if(!SetWindowPlacement(Window,ref placement))return false;
+                placement.Show=3;
+                return SetWindowPlacement(Window,ref placement) && IsZoomed(Window) &&
+                    Screen.FromHandle(Window).DeviceName==screen;
+            }
             if (restoreNormal && IsZoomed(Window)) ShowWindow(Window,9);
             if (restoreMax && IsZoomed(Window)) return true;
             if (!GetWindowRect(Window, out raw)) return false;
@@ -155,7 +202,7 @@ internal static partial class Native
             int l = frame.Left - raw.Left, t = frame.Top - raw.Top;
             int r = raw.Right - frame.Right, b = raw.Bottom - frame.Bottom;
             // Re-evaluate after a monitor change, since the border may change with DPI.
-            var target = keepGrip ? KeepGrip(Area,l,r,b) : Area;
+            var target = keepGrip ? KeepGrip(Area,l,r,BottomGrip(Window,frame,b)) : Area;
             if (frame == target && !restoreMax) return true;
             if (Math.Max(Math.Max(Math.Abs(l),Math.Abs(t)), Math.Max(Math.Abs(r),Math.Abs(b))) > 64)
                 return false;
@@ -242,7 +289,8 @@ internal sealed class Arrangement
             var min=Native.Minimum(item.Window);
             if(min.IsEmpty || !Native.GetWindowRect(item.Window,out raw))return null;
             minimum[i]=new Size(Math.Max(160,min.Width),Math.Max(100,min.Height));
-            limits[i]=Native.KeepGrip(work,item.Area.Left-raw.Left,raw.Right-item.Area.Right,raw.Bottom-item.Area.Bottom);
+            int bottom=Native.BottomGrip(item.Window,item.Area,raw.Bottom-item.Area.Bottom);
+            limits[i]=Native.KeepGrip(work,item.Area.Left-raw.Left,raw.Right-item.Area.Right,bottom);
         }
         var plan=new Arrangement{Work=work,Before=items.ToArray(),Maximized=zoomed,
             limits=limits,minimum=minimum,spacing=gap,Choices=new Choice[items.Count]};
@@ -274,6 +322,15 @@ internal sealed partial class DeskFit
         }
         if (!MoveTogether(next.ToArray())) return;
         Remember(previous.ToArray());
+    }
+
+    void SwapMaximized(IntPtr first,IntPtr second)
+    {
+        var before=new[]{Native.Position.SwapSlot(first,first,false),Native.Position.SwapSlot(second,second,false)};
+        var next=new[]{Native.Position.SwapSlot(first,second,true),Native.Position.SwapSlot(second,first,true)};
+        if(Array.Exists(before,p=>p==null) || Array.Exists(next,p=>p==null))return;
+        if(MoveTogether(next))Remember(before);
+        Native.SetForegroundWindow(first);
     }
 
     void Remember(Native.Position[] previous)
@@ -338,8 +395,9 @@ internal sealed partial class DeskFit
         foreach (var item in targets)
         {
             var current = item.Rollback();
-            if (!item.Move())
+            if (current==null || !item.Move())
             {
+                if(current!=null && item.IsSwapSlot)current.Move();
                 foreach (var old in rollback) old.Move();
                 Notice(Ui.T("位置を変更できませんでした。ウィンドウの状態を確認してください。","Couldn't move the window. Check its state."));
                 return false;

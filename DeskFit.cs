@@ -246,7 +246,7 @@ internal static partial class Native
                                Math.Max(160 * (int)dpi / 96, limit.MinTrack.Y - t - b));
         // The resize hit zones can be entirely outside the visible DWM frame.
         // Keep them above the taskbar and inside the desktop, including in previews.
-        work = KeepGrip(work, l, r, b);
+        work = KeepGrip(work, l, r, BottomGrip(w, frame, b));
         bool maximizedBackground;
         var blockers = Obstacles(w, work, out maximizedBackground);
         return Layout.PlanDrop(work, blockers, drop, minimum, choices, spacing, frame, maximizedBackground);
