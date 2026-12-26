@@ -196,7 +196,7 @@ internal sealed class SettingsForm : Form
             Bounds = new Rectangle(24,17,32,32) });
         top.Controls.Add(new Label { Text="DeskFit", ForeColor=Color.White, AutoSize=true,
             Location=new Point(67,15), Font=new Font("Segoe UI",17F,FontStyle.Bold) });
-        top.Controls.Add(new Label { Text="v1.5", ForeColor=Color.FromArgb(98,239,202),
+        top.Controls.Add(new Label { Text="v1.6", ForeColor=Color.FromArgb(98,239,202),
             TextAlign=ContentAlignment.MiddleRight, Bounds=new Rectangle(361,15,92,36) });
         Controls.Add(top);
 
@@ -243,7 +243,7 @@ internal sealed class SettingsForm : Form
         var mapControls = new System.Collections.Generic.List<Control>();
         foreach(Control item in Controls)
             if(item!=top && !general.Contains(item)) {mapControls.Add(item); item.Visible=false;}
-        var page = new Button { Text=Ui.T("ミニマップ設定","Minimap settings"), Bounds=new Rectangle(240,16,146,35),
+        var page = new Button { Text=Ui.T("ミニマップ設定","Minimap settings"), Bounds=new Rectangle(215,16,146,35),
             ForeColor=Color.White, FlatStyle=FlatStyle.Flat, BackColor=accent };
         page.FlatAppearance.BorderSize=0;
         top.Controls.Add(page);

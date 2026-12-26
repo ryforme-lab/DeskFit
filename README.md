@@ -2,7 +2,7 @@
 
 **Fit windows into free space with just your mouse. No keyboard shortcuts to memorize.**
 
-[日本語版](README.ja.md) · [Releases](https://github.com/ryuforme-lab/DeskFit/releases) · [Build from source](#build-from-source) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/ryuforme-lab/DeskFit/issues/new?template=bug_report.yml)
+[日本語版](README.ja.md) · [Releases](https://github.com/ryforme-lab/DeskFit/releases) · [Build from source](#build-from-source) · [Changelog](CHANGELOG.md) · [Report a bug](https://github.com/ryforme-lab/DeskFit/issues/new?template=bug_report.yml)
 
 Drag a window to another monitor and let go. DeskFit resizes it to fit the available space and leaves your other windows in place.
 
@@ -16,11 +16,11 @@ Staying on the same monitor? Open the [minimap](#use-the-minimap) and click a gr
 
 **Windows x64** · Tested on Windows 11 · English and Japanese
 
-1. Open [Releases](https://github.com/ryuforme-lab/DeskFit/releases) and, under **Assets**, download `DeskFit-v1.5-win-x64.zip` (not **Source code (zip)**). Extract it and run `DeskFit-v1.5.exe`. You can also [build it locally](#build-from-source). No installer is required. If an older copy is running, right-click its tray icon and choose **Exit** first.
+1. Open [Releases](https://github.com/ryforme-lab/DeskFit/releases) and, under **Assets**, download `DeskFit-v1.6-win-x64.zip` (not **Source code (zip)**). Extract it and run `DeskFit-v1.6.exe`. You can also [build it locally](#build-from-source). No installer is required. If an older copy is running, right-click its tray icon and choose **Exit** first.
 2. Drag a resizable window by its title bar to a different display. A blue preview shows where it will land. Release to apply, or hold **Shift** as you release to keep the manual position.
 3. Double-click the tray icon to open settings. Right-click for **Undo**, **Pause** or **Exit**.
 
-If more than one gap contains the pointer, DeskFit prefers the largest. If you drop over another window, it looks for the nearest usable gap. If none fits, it leaves the window where you dropped it.
+If more than one gap contains the pointer, DeskFit prefers the largest. If you drop over another window, it looks for the nearest usable gap. If none fits, it leaves the window where you dropped it. If the only window on that display is maximized, the window you moved keeps its size.
 
 **Language / 言語** follows your Windows display language by default. DeskFit uses Japanese for Japanese Windows and English for all other display languages. To override it, double-click the tray icon, choose **English** or **日本語** at the bottom of Settings, and click **Save** (保存). No restart is needed.
 
@@ -38,7 +38,7 @@ Click the green space on the right of the minimap. Chrome moves off the dashboar
 
 *This demo shows DeskFit placing a test Chrome window. Zoom, pointer movement and click indicators were added for clarity.*
 
-The minimap mirrors the layout of your displays and windows. Its frosted glass panel picks up the colors behind it and switches between light and dark based on the background brightness when you open it.
+The minimap mirrors the layout of your displays and windows. Its frosted glass panel picks up the colors behind it and switches between light and dark based on the background brightness when you open it. The buttons along the bottom maximize or center the window, undo the last arrangement, or open the app’s usual title-bar menu.
 
 You can also move windows between displays. In the example below, click the **green space** on the upper display to move **Chrome**, shown in blue on the lower display, into that space.
 
@@ -48,19 +48,23 @@ You can also move windows between displays. In the example below, click the **gr
 
 ### Swap two windows
 
-Here’s the [dark minimap](docs/minimap-dark-en.png) with the pointer over File Explorer. The **orange outline** marks the swap target. Click it to exchange positions and sizes with the blue DeskFit window.
+Here’s the [dark minimap](docs/minimap-dark-en.png) with the pointer over File Explorer. The **orange outline** marks the swap target. Click it to exchange positions and sizes with the blue DeskFit window. This works with maximized windows, too.
 
 <p align="center">
   <img src="docs/minimap-swap-en.png" width="508" alt="Dark minimap with DeskFit in blue on the upper display and File Explorer outlined in orange on the lower display">
 </p>
 
-You can also drag a rectangle on the map to choose an exact area. Click outside the map to cancel.
+You can also drag a rectangle on the map to choose an exact area. Click outside the map or press **Esc** to cancel.
 
 Another way to open the minimap is to hold the right mouse button on an empty part of the title bar for 0.4 seconds. A short right-click keeps the app’s usual menu.
 
 ### Arrange windows on one screen
 
 Hover over **Arrange** in the upper right to preview a layout on the active window’s monitor. Click to edit it. Arrange needs at least two resizable windows and enough room for their minimum sizes and the configured gap.
+
+<p align="center">
+  <img src="docs/arrange-en.png" width="508" alt="Arrange editor with three windows laid out on one display and a fourth marked to be minimized">
+</p>
 
 - Click **─** at the top right of a window in the minimap or editor to mark it for minimization. Review the remaining windows on that monitor before applying. Maximized windows appear on the map too. Clicking **─** on a maximized window affects only that window.
 - Right-click a window and select **Keep this window in place** to preserve its size and position. Other windows use the full work area and may overlap it.
@@ -82,11 +86,23 @@ Click **Undo** on the minimap to undo a move. Keyboard modifiers are optional wh
 
 **Ctrl + Alt + Z** undoes the last arrangement. DeskFit remembers up to 10 changes while running. Resizing a shared edge adjusts adjoining windows by default. Hold **Shift** while dragging the edge to resize only that window. A small hint appears next to the pointer when it rests on such an edge, and you can turn it off in Settings. Expanding a neighbor when you close a window and launching at sign-in are both opt-in.
 
+## Settings
+
+Double-click the tray icon to open Settings.
+
+<p align="center">
+  <img src="docs/settings-en.png" width="480" alt="DeskFit Settings with placement options, gap between windows and key assignments">
+</p>
+
+- **Gap between windows:** add up to 30 px of space between windows.
+- **Key assignments:** choose different keys for placing, swapping and skipping, and change or turn off the Undo shortcut.
+- **Minimap settings:** move the title-bar button to the left, adjust its opacity, or turn off the button or the right-button hold.
+
 ## Compatibility and limits
 
 - Tested with a 3440 × 1440 display at 100% and a 3840 × 2160 display at 150%. Chrome tab detachment was tested with horizontal tabs.
-- The floating button needs an area the app identifies as draggable. Some custom title bars have no suitable space. Maximized, fixed-size or elevated windows may restrict placement or swapping.
-- The executable is unsigned. For the packaged build, compare `Get-FileHash .\DeskFit-v1.5.exe -Algorithm SHA256` with `SHA256SUMS.txt` from the same release.
+- The floating button needs an area the app identifies as draggable. Some custom title bars have no suitable space. Fixed-size or elevated windows may restrict placement or swapping. Dropping with **Alt** can’t swap with a maximized window, so use the minimap for that.
+- The executable is unsigned. For the packaged build, compare `Get-FileHash .\DeskFit-v1.6.exe -Algorithm SHA256` with `SHA256SUMS.txt` from the same release.
 
 ## Privacy
 
@@ -102,7 +118,7 @@ On 64-bit Windows, run the following from the repository root in PowerShell.
 .\build.cmd
 ```
 
-The script uses the 64-bit .NET Framework C# compiler under `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` and writes `DeskFit-v1.5.exe` in the same folder. No NuGet restore is needed.
+The script uses the 64-bit .NET Framework C# compiler under `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` and writes `DeskFit-v1.6.exe` in the same folder. No NuGet restore is needed.
 
 ## How it was made
 

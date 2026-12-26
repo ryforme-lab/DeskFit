@@ -22,6 +22,11 @@ internal sealed partial class DeskFit
     int steps, remainder;
     List<Rectangle> choices;
 
+    readonly Timer hookWatch = new Timer { Interval = 2000 };
+    int mouseEvents, watchedEvents;
+    Point watchedAt;
+    bool watchedShielded = true;
+
     void StartInput()
     {
         mouseProc = Mouse;
@@ -32,10 +37,39 @@ internal sealed partial class DeskFit
             Native.UnhookWinEvent(hook);
             throw new System.ComponentModel.Win32Exception(error);
         }
+        Native.GetCursorPos(out watchedAt);
+        hookWatch.Tick += WatchHook;
+        hookWatch.Start();
         track.Tick += UpdatePreview;
         edgeHover.Tick += EdgeHover;
         settle.Tick += Apply;
         correction.Tick += CorrectFrames;
+    }
+
+    // Windows silently removes a low-level hook whose callback answered too
+    // late, and nothing reports it. The pointer moving without a single hook
+    // event means the hook is gone, so install it again. Input over a window
+    // that runs as administrator never reaches the hook, so it proves nothing.
+    void WatchHook(object sender, EventArgs e)
+    {
+        Point p;
+        if (!Native.GetCursorPos(out p)) return;
+        bool moved = p != watchedAt, silent = mouseEvents == watchedEvents;
+        bool shielded = Native.Shielded(p), wasShielded = watchedShielded;
+        watchedAt = p;
+        watchedEvents = mouseEvents;
+        watchedShielded = shielded;
+        if (!moved || !silent || shielded || wasShielded || map != null) return;
+        if (held)
+        {
+            if (Native.Pressed(1) || Native.Pressed(2)) return;
+            // The release was lost together with the hook.
+            ResetDrag();
+        }
+        IntPtr fresh = Native.SetWindowsHookEx(14, mouseProc, Native.GetModuleHandle(null), 0);
+        if (fresh == IntPtr.Zero) return;
+        Native.UnhookWindowsHookEx(mouseHook);
+        mouseHook = fresh;
     }
 
     void ResetDrag()
@@ -65,6 +99,7 @@ internal sealed partial class DeskFit
     IntPtr Mouse(int code, IntPtr message, IntPtr data)
     {
         int msg = (int)message;
+        if (code >= 0) mouseEvents++;
         if (code >= 0 && !paused && MapMouse(msg,data))
             return Native.CallNextHookEx(IntPtr.Zero, code, message, data);
         if (code >= 0 && !paused && msg == 0x20A && held && wheelReady &&
@@ -296,6 +331,30 @@ internal static partial class Native
     [DllImport("user32.dll", CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w, StringBuilder text, int size);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr w, out uint pid);
     [DllImport("user32.dll")] static extern uint GetDpiForWindow(IntPtr w);
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint id);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int kind, out int value, int size, out int used);
+
+    // True when the window under the point belongs to an elevated process (or
+    // one that cannot be examined). Windows keeps its input from other hooks.
+    internal static bool Shielded(Point p)
+    {
+        uint id;
+        GetWindowThreadProcessId(WindowFromPoint(p), out id);
+        // PROCESS_QUERY_LIMITED_INFORMATION, TOKEN_QUERY, TokenElevation
+        IntPtr process = OpenProcess(0x1000, false, id), token;
+        if (process == IntPtr.Zero) return true;
+        int elevated = 0, used;
+        bool known = OpenProcessToken(process, 8, out token);
+        if (known)
+        {
+            known = GetTokenInformation(token, 20, out elevated, 4, out used);
+            CloseHandle(token);
+        }
+        CloseHandle(process);
+        return !known || elevated != 0;
+    }
 
     internal sealed class BrowserDrag
     {

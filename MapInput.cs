@@ -23,10 +23,21 @@ internal static partial class Native
     }
 
     static IntPtr Coordinates(Point p) { return (IntPtr)((p.Y<<16)|(p.X&65535)); }
+    static IntPtr stalled;
+    static int stalledAt;
     internal static bool Caption(IntPtr w,Point p)
     {
         IntPtr hit;
-        if(QueryWindow(w,0x84,IntPtr.Zero,Coordinates(p),3,20,out hit)==IntPtr.Zero)return false;
+        // Finding a button slot asks the same window many times. A busy window
+        // would hold this thread for the timeout each time, long enough for
+        // Windows to remove the mouse hook. Leave it alone for a moment instead.
+        if(w==stalled && unchecked(Environment.TickCount-stalledAt)<500)return false;
+        if(QueryWindow(w,0x84,IntPtr.Zero,Coordinates(p),3,20,out hit)==IntPtr.Zero)
+        {
+            stalled=w;
+            stalledAt=Environment.TickCount;
+            return false;
+        }
         if(hit==(IntPtr)2)return true; // HTCAPTION
         if(hit!=(IntPtr)1)return false; // Never override a resize border or system button.
         // Explorer hosts the non-client title area inside its client area.
