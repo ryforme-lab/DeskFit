@@ -72,6 +72,8 @@ internal sealed partial class MiniMap : Form
     bool drawing;
     Rectangle selected;
     IntPtr swapTarget;
+    // Reuse the preview while hovering. The click is checked again before moving.
+    readonly Dictionary<IntPtr,Rectangle> swapAreas=new Dictionary<IntPtr,Rectangle>();
     int U(double v) {return (int)Math.Round(v*scale);}
 
     internal MiniMap(IntPtr target,Point at,Preferences options,Preview overlay,bool undo,Choose callback)
@@ -185,8 +187,8 @@ internal sealed partial class MiniMap : Form
             others.Insert(0,new Native.Position(source,original));
         // A maximized window can hide many unrelated windows behind it.
         if(button.Maximized)others.Clear();
-        var plan=Arrangement.Create(item.Window,item.Area,button.Maximized,display.Work,others,settings.Gap,true);
-        if(plan==null || !plan.Remove(0,Arrangement.Choice.Minimize))
+        var plan=Arrangement.Create(item.Window,item.Area,button.Maximized,display.Work,others,settings.Gap,minimizeSource:true);
+        if(plan==null)
         {
             hint=Ui.T("窓の配置を確認できませんでした","Couldn't prepare the layout");
             Invalidate();
@@ -421,14 +423,21 @@ internal sealed partial class MiniMap : Form
             var tile=display.Windows.Find(t=>t.Area.Contains(at));
             if(tile!=null && !original.Contains(at))
             {
-                if(settings.Swap && tile.Valid(true) && tile.Area.Width>=minimum.Width && tile.Area.Height>=minimum.Height)
+                if(!settings.Swap)hint=Ui.T("設定でウィンドウの交換を有効にしてください","Enable window swapping in Settings");
+                else if(!tile.Valid(true))hint=Ui.T("この窓とは交換できません","Can't swap with this window");
+                else
                 {
-                    selected=tile.Area;
-                    swapTarget=tile.Window;
-                    hint=display.Label+Ui.T("   ・   "+names[tile.Window]+" と交換","   ·   Swap with "+names[tile.Window]);
+                    Rectangle area;
+                    if(!swapAreas.TryGetValue(tile.Window,out area))
+                        swapAreas[tile.Window]=area=Native.SwapPreview(source,original,tile.Window,tile.Area);
+                    if(area.IsEmpty)hint=Ui.T("両方の窓が収まることを確認できません","Can't confirm that both windows fit");
+                    else
+                    {
+                        selected=tile.Area;
+                        swapTarget=tile.Window;
+                        hint=display.Label+Ui.T("   ・   "+names[tile.Window]+" と交換","   ·   Swap with "+names[tile.Window]);
+                    }
                 }
-                else if(!settings.Swap)hint=Ui.T("設定でウィンドウの交換を有効にしてください","Enable window swapping in Settings");
-                else hint=Ui.T("この窓とは交換できません","Can't swap with this window");
             }
             else
             {
@@ -445,7 +454,8 @@ internal sealed partial class MiniMap : Form
         if(selected.IsEmpty || !settings.Preview)preview.Hide();
         else
         {
-            preview.Display(Native.KeepGrip(selected,border,border,bottomGrip),swapTarget!=IntPtr.Zero);
+            preview.Display(swapTarget!=IntPtr.Zero ? swapAreas[swapTarget] :
+                Native.KeepGrip(selected,border,border,bottomGrip),swapTarget!=IntPtr.Zero);
             // Keep the chooser above the translucent preview.
             BringToFront();
         }

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -25,19 +26,37 @@ internal static partial class Native
     static IntPtr Coordinates(Point p) { return (IntPtr)((p.Y<<16)|(p.X&65535)); }
     static IntPtr stalled;
     static int stalledAt;
-    internal static bool Caption(IntPtr w,Point p)
+    // Bound the entire search, including successful but slow hit tests and
+    // calls into child windows. Leave the long-press menu independent of it.
+    sealed class CaptionScan
+    {
+        readonly Stopwatch clock=Stopwatch.StartNew();
+        int remaining=96;
+        internal bool Done {get{return remaining<=0 || clock.ElapsedMilliseconds>=40;}}
+        internal uint Timeout()
+        {
+            if(remaining--<=0)return 0;
+            return (uint)Math.Max(0,Math.Min(20,40-clock.ElapsedMilliseconds));
+        }
+    }
+
+    static bool CaptionHit(IntPtr owner,IntPtr target,Point p,CaptionScan scan,out IntPtr hit)
+    {
+        hit=IntPtr.Zero;
+        uint timeout=scan==null ? 20U : scan.Timeout();
+        if(timeout==0)return false;
+        if(QueryWindow(target,0x84,IntPtr.Zero,Coordinates(p),3,timeout,out hit)!=IntPtr.Zero)return true;
+        stalled=owner;
+        stalledAt=Environment.TickCount;
+        return false;
+    }
+
+    internal static bool Caption(IntPtr w,Point p) { return Caption(w,p,null); }
+    static bool Caption(IntPtr w,Point p,CaptionScan scan)
     {
         IntPtr hit;
-        // Finding a button slot asks the same window many times. A busy window
-        // would hold this thread for the timeout each time, long enough for
-        // Windows to remove the mouse hook. Leave it alone for a moment instead.
-        if(w==stalled && unchecked(Environment.TickCount-stalledAt)<500)return false;
-        if(QueryWindow(w,0x84,IntPtr.Zero,Coordinates(p),3,20,out hit)==IntPtr.Zero)
-        {
-            stalled=w;
-            stalledAt=Environment.TickCount;
-            return false;
-        }
+        if(w==stalled && unchecked((uint)(Environment.TickCount-stalledAt))<500)return false;
+        if(!CaptionHit(w,w,p,scan,out hit))return false;
         if(hit==(IntPtr)2)return true; // HTCAPTION
         if(hit!=(IntPtr)1)return false; // Never override a resize border or system button.
         // Explorer hosts the non-client title area inside its client area.
@@ -46,7 +65,7 @@ internal static partial class Native
         if(!ScreenToClient(w,ref client))return false;
         IntPtr child=ChildWindowFromPointEx(w,client,1);
         return child!=IntPtr.Zero && child!=w &&
-            QueryWindow(child,0x84,IntPtr.Zero,Coordinates(p),3,20,out hit)!=IntPtr.Zero && hit==(IntPtr)2;
+            CaptionHit(w,child,p,scan,out hit) && hit==(IntPtr)2;
     }
 
     internal static void CancelMenu(IntPtr w)
@@ -78,10 +97,11 @@ internal static partial class Native
 
     internal static Rectangle ButtonSlot(IntPtr w,bool left)
     {
+        var scan=new CaptionScan();
         Rectangle box=Frame(w);
         int size=Scale(w,22), step=Scale(w,30);
         int min=box.Left+Scale(w,36),max=box.Right-Scale(w,145)-size;
-        for(int i=0;i<24;i++)
+        for(int i=0;i<24 && !scan.Done;i++)
         {
             // Prefer the configured side. Try the opposite side if tabs fill it.
             bool fromLeft=i<12 ? left : !left;
@@ -90,28 +110,28 @@ internal static partial class Native
             if(x<min || x>max) continue;
             // All candidate heights share this row. Reject tabs and controls first.
             var center=new Point(x+size/2,box.Top+Scale(w,18));
-            if(Root(center)!=w || !Caption(w,center))continue;
+            if(Root(center)!=w || !Caption(w,center,scan))continue;
             foreach(int offset in new[]{7,10,12,5})
             {
                 int y=box.Top+Scale(w,offset);
                 var middle=new Point(x+size/2,y+size/2);
-                if(middle!=center && (Root(middle)!=w || !Caption(w,middle)))continue;
+                if(middle!=center && (Root(middle)!=w || !Caption(w,middle,scan)))continue;
                 bool free=true;
                 foreach(var p in new[]{new Point(x,y),new Point(x+size-1,y),new Point(x,y+size-1),new Point(x+size-1,y+size-1)})
-                    if(Root(p)!=w || !Caption(w,p)) { free=false; break; }
+                    if(Root(p)!=w || !Caption(w,p,scan)) { free=false; break; }
                 if(free)return new Rectangle(x,y,size,size);
             }
             // A standard caption at 100% is exactly as tall as the button, so the
             // fixed offsets above miss it. Measure the draggable span in this column.
             int top=center.Y,bottom=center.Y,limit=box.Top+Scale(w,58);
-            while(top-1>=box.Top && Caption(w,new Point(center.X,top-1)))top--;
-            while(bottom+1<limit && Caption(w,new Point(center.X,bottom+1)))bottom++;
+            while(top-1>=box.Top && Caption(w,new Point(center.X,top-1),scan))top--;
+            while(bottom+1<limit && Caption(w,new Point(center.X,bottom+1),scan))bottom++;
             int room=bottom-top+1,fit=Math.Min(size,room);
             if(fit<Scale(w,16))continue;
             int fitY=top+(room-fit)/2;
             bool clear=true;
             foreach(var corner in new[]{new Point(x,fitY),new Point(x+fit-1,fitY),new Point(x,fitY+fit-1),new Point(x+fit-1,fitY+fit-1)})
-                if(Root(corner)!=w || !Caption(w,corner)) { clear=false; break; }
+                if(Root(corner)!=w || !Caption(w,corner,scan)) { clear=false; break; }
             if(clear)return new Rectangle(x,fitY,fit,fit);
         }
         return Rectangle.Empty;

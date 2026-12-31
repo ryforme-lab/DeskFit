@@ -16,7 +16,7 @@ Staying on the same monitor? Open the [minimap](#use-the-minimap) and click a gr
 
 **Windows x64** · Tested on Windows 11 · English and Japanese
 
-1. Open [Releases](https://github.com/ryforme-lab/DeskFit/releases) and, under **Assets**, download `DeskFit-v1.6-win-x64.zip` (not **Source code (zip)**). Extract it and run `DeskFit-v1.6.exe`. You can also [build it locally](#build-from-source). No installer is required. If an older copy is running, right-click its tray icon and choose **Exit** first.
+1. Open [Releases](https://github.com/ryforme-lab/DeskFit/releases) and, under **Assets**, download `DeskFit-v1.6.1-win-x64.zip` (not **Source code (zip)**). Extract it and run `DeskFit-v1.6.1.exe`. You can also [build it locally](#build-from-source). No installer is required. If an older copy is running, right-click its tray icon and choose **Exit** first.
 2. Drag a resizable window by its title bar to a different display. A blue preview shows where it will land. Release to apply, or hold **Shift** as you release to keep the manual position.
 3. Double-click the tray icon to open settings. Right-click for **Undo**, **Pause** or **Exit**.
 
@@ -102,7 +102,7 @@ Double-click the tray icon to open Settings.
 
 - Tested with a 3440 × 1440 display at 100% and a 3840 × 2160 display at 150%. Chrome tab detachment was tested with horizontal tabs.
 - The floating button needs an area the app identifies as draggable. Some custom title bars have no suitable space. Fixed-size or elevated windows may restrict placement or swapping. Dropping with **Alt** can’t swap with a maximized window, so use the minimap for that.
-- The executable is unsigned. For the packaged build, compare `Get-FileHash .\DeskFit-v1.6.exe -Algorithm SHA256` with `SHA256SUMS.txt` from the same release.
+- The executable is unsigned. For the packaged build, compare `Get-FileHash .\DeskFit-v1.6.1.exe -Algorithm SHA256` with `SHA256SUMS.txt` from the same release.
 
 ## Privacy
 
@@ -118,7 +118,7 @@ On 64-bit Windows, run the following from the repository root in PowerShell.
 .\build.cmd
 ```
 
-The script uses the 64-bit .NET Framework C# compiler under `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` and writes `DeskFit-v1.6.exe` in the same folder. No NuGet restore is needed.
+The script uses the 64-bit .NET Framework C# compiler under `%WINDIR%\Microsoft.NET\Framework64\v4.0.30319` and writes `DeskFit-v1.6.1.exe` in the same folder. No NuGet restore is needed.
 
 ## How it was made
 

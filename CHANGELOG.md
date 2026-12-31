@@ -1,5 +1,14 @@
 # Changelog / 更新履歴
 
+## v1.6.1
+
+- The minimap and Alt-drag now check whether both windows fit before swapping. If an app expands beyond its new slot after the move, DeskFit tries to restore both windows.
+- ミニマップとAltドラッグでの交換前に、両方の窓が相手の枠に収まるか確認します。移動後に窓が枠からはみ出した場合は、両方の窓を元の配置に戻します。
+- The minimap’s **─** button now checks the layout of the remaining windows, so you can minimize a window even when the full set cannot fit side by side.
+- ミニマップの **─** を押すと、最小化する窓を除いて配置を計算します。すべての窓を並べるスペースがない場合も、残りの窓が収まれば最小化できます。
+- Title-bar button searches now limit both elapsed time and the number of hit tests. If a child window stops responding, DeskFit pauses further checks for that window group.
+- タイトルバーのボタン位置を探す時間と問い合わせ回数に上限を設けました。子ウィンドウが応答しない場合も、その窓への問い合わせを一時停止します。
+
 ## v1.6
 
 - Added **Arrange** to the minimap. Hover over it to preview a layout for the active window’s monitor, then click to edit it. You can mark windows for minimization or keep them in place before applying, and one Undo restores the whole group.

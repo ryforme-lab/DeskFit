@@ -63,14 +63,34 @@ internal static partial class Native
         return Rectangle.FromLTRB(l, area.Top, r, area.Bottom);
     }
 
-    internal static Rectangle SwapPreview(IntPtr w, Point p)
+    // Use the visible space left after reserving resize grips. A window's
+    // minimum track size is measured at its current monitor's scale.
+    static Rectangle SwapArea(IntPtr w, Rectangle slot, bool maximize)
     {
         Rect raw;
-        Rectangle destination = Frame(Beneath(w,p));
-        if (destination.IsEmpty || !GetWindowRect(w,out raw)) return Rectangle.Empty;
-        Rectangle frame = VisibleFrame(w,raw.Bounds);
-        int border = raw.Bottom - frame.Bottom;
-        return KeepGrip(destination,border,border,BottomGrip(w,frame,border));
+        if (slot.IsEmpty || !GetWindowRect(w,out raw)) return Rectangle.Empty;
+        Size min = Minimum(w);
+        if (min.IsEmpty) return Rectangle.Empty;
+        var screen = Screen.FromRectangle(slot);
+        if (screen.DeviceName != Screen.FromHandle(w).DeviceName)
+        {
+            int dpi = DpiAt(screen.Bounds.Location);
+            double ratio = (double)dpi / Math.Max(96U,GetDpiForWindow(w));
+            min = new Size((int)Math.Ceiling(min.Width*ratio),(int)Math.Ceiling(min.Height*ratio));
+        }
+        if (!maximize)
+        {
+            Rectangle frame = VisibleFrame(w,raw.Bounds);
+            slot = KeepGrip(slot,frame.Left-raw.Left,raw.Right-frame.Right,
+                BottomGrip(w,frame,raw.Bottom-frame.Bottom));
+        }
+        return slot.Width >= min.Width && slot.Height >= min.Height ? slot : Rectangle.Empty;
+    }
+
+    internal static Rectangle SwapPreview(IntPtr w, Rectangle from, IntPtr other, Rectangle to)
+    {
+        if (other == IntPtr.Zero || SwapArea(other,from,IsZoomed(w)).IsEmpty) return Rectangle.Empty;
+        return SwapArea(w,to,IsZoomed(other));
     }
 
     // EnumWindows visits top-level windows in z-order, including the moving window.
@@ -234,7 +254,19 @@ internal sealed class Arrangement
     bool Reflow()
     {
         var keep=new List<int>();
-        for(int i=0;i<Before.Length;i++)if(Choices[i]==Choice.Tile)keep.Add(i);
+        for(int i=0;i<Before.Length;i++)
+        {
+            if(Choices[i]!=Choice.Tile)continue;
+            keep.Add(i);
+            if(!minimum[i].IsEmpty)continue;
+            var item=Before[i];
+            Native.Rect raw;
+            var min=Native.Minimum(item.Window);
+            if(min.IsEmpty || !Native.GetWindowRect(item.Window,out raw))return false;
+            minimum[i]=new Size(Math.Max(160,min.Width),Math.Max(100,min.Height));
+            int bottom=Native.BottomGrip(item.Window,item.Area,raw.Bottom-item.Area.Bottom);
+            limits[i]=Native.KeepGrip(Work,item.Area.Left-raw.Left,raw.Right-item.Area.Right,bottom);
+        }
         var next=new Rectangle[Before.Length];
         if(keep.Count==1 && Before.Length==1)next[0]=Before[0].Area;
         else if(keep.Count==1)
@@ -267,11 +299,12 @@ internal sealed class Arrangement
     {
         if(!CanRevert)return;
         Choices[changes.Pop()]=Choice.Tile;
-        Reflow();
+        // Before a direct minimize the original windows might only fit overlapped.
+        if(!Reflow())Targets=Array.ConvertAll(Before,item=>item.Area);
     }
 
     internal static Arrangement Create(IntPtr source,Rectangle original,bool zoomed,Rectangle work,
-        List<Native.Position> windows,int gap,bool allowSingle=false)
+        List<Native.Position> windows,int gap,bool minimizeSource=false)
     {
         var items=new List<Native.Position>{new Native.Position(source,original,false,false,zoomed)};
         foreach(var item in windows)
@@ -279,21 +312,10 @@ internal sealed class Arrangement
             if(item.Window!=source && item.Valid() && Screen.FromHandle(item.Window).WorkingArea==work &&
                 Native.GetAncestor(item.Window,3)==item.Window) items.Add(item);
         }
-        if(items.Count<2 && !allowSingle)return null;
-        var limits=new Rectangle[items.Count];
-        var minimum=new Size[items.Count];
-        for(int i=0;i<items.Count;i++)
-        {
-            var item=items[i];
-            Native.Rect raw;
-            var min=Native.Minimum(item.Window);
-            if(min.IsEmpty || !Native.GetWindowRect(item.Window,out raw))return null;
-            minimum[i]=new Size(Math.Max(160,min.Width),Math.Max(100,min.Height));
-            int bottom=Native.BottomGrip(item.Window,item.Area,raw.Bottom-item.Area.Bottom);
-            limits[i]=Native.KeepGrip(work,item.Area.Left-raw.Left,raw.Right-item.Area.Right,bottom);
-        }
+        if(items.Count<2 && !minimizeSource)return null;
         var plan=new Arrangement{Work=work,Before=items.ToArray(),Maximized=zoomed,
-            limits=limits,minimum=minimum,spacing=gap,Choices=new Choice[items.Count]};
+            limits=new Rectangle[items.Count],minimum=new Size[items.Count],spacing=gap,Choices=new Choice[items.Count]};
+        if(minimizeSource)return plan.Remove(0,Choice.Minimize)?plan:null;
         return plan.Reflow()?plan:null;
     }
 }
@@ -303,7 +325,7 @@ internal sealed partial class DeskFit
     readonly List<Native.Position[]> history = new List<Native.Position[]>();
     readonly ToolStripMenuItem undoItem = new ToolStripMenuItem(Ui.T("元に戻す","Undo"));
     readonly Timer correction = new Timer { Interval = 190 };
-    Native.Position[] pending;
+    Native.Position[] pending, pendingSwapUndo;
 
     void Notice(string message)
     {
@@ -319,6 +341,8 @@ internal sealed partial class DeskFit
         {
             previous.Add(new Native.Position(other,to));
             next.Add(new Native.Position(other,from,true));
+            Exchange(previous.ToArray(),next.ToArray());
+            return;
         }
         if (!MoveTogether(next.ToArray())) return;
         Remember(previous.ToArray());
@@ -329,8 +353,22 @@ internal sealed partial class DeskFit
         var before=new[]{Native.Position.SwapSlot(first,first,false),Native.Position.SwapSlot(second,second,false)};
         var next=new[]{Native.Position.SwapSlot(first,second,true),Native.Position.SwapSlot(second,first,true)};
         if(Array.Exists(before,p=>p==null) || Array.Exists(next,p=>p==null))return;
-        if(MoveTogether(next))Remember(before);
+        Exchange(before,next);
         Native.SetForegroundWindow(first);
+    }
+
+    void Exchange(Native.Position[] before,Native.Position[] next)
+    {
+        if(Native.SwapPreview(before[0].Window,before[0].Area,before[1].Window,before[1].Area).IsEmpty)
+        {
+            // Alt-drag has already moved the first window to the drop point.
+            if(Native.Frame(before[0].Window)!=before[0].Area)before[0].Move();
+            Notice(Ui.T("両方の窓が収まることを確認できません","Can't confirm that both windows fit"));
+            return;
+        }
+        if(!MoveTogether(next))return;
+        Remember(before);
+        pendingSwapUndo=before;
     }
 
     void Remember(Native.Position[] previous)
@@ -405,6 +443,7 @@ internal sealed partial class DeskFit
             rollback.Add(current);
         }
         pending = targets;
+        pendingSwapUndo = null;
         correction.Start();
         RefreshSoon();
         return true;
@@ -417,6 +456,22 @@ internal sealed partial class DeskFit
         if (held || Native.Pressed(1) || Native.Pressed(2)) return;
         foreach (var target in pending)
             if(target.Minimize==Native.MinimizeAction.None)target.Move();
+        // Some apps enforce a different size after a DPI change, even though
+        // SetWindowPos succeeded. Roll back the pair instead of leaving an overlap.
+        var undo=pendingSwapUndo;
+        if(undo==null || history.Count==0 || history[history.Count-1]!=undo)return;
+        foreach(var target in pending)
+        {
+            if(target.IsSwapSlot || !target.Valid())continue;
+            var actual=Native.Frame(target.Window);
+            if(actual.IsEmpty || Rectangle.Inflate(target.Area,1,1).Contains(actual))continue;
+            if(MoveTogether(undo))
+            {
+                history.RemoveAt(history.Count-1);
+                Notice(Ui.T("窓が枠に収まらないため交換を取り消しました","Swap undone because a window did not fit"));
+            }
+            break;
+        }
     }
 
     void Undo()

@@ -249,7 +249,10 @@ internal sealed partial class DeskFit
             if (exchange)
             {
                 if (w == pressedWindow && !sourceSlot.IsEmpty)
-                    gap = Native.SwapPreview(w,p);
+                {
+                    IntPtr other = Native.Beneath(w,p);
+                    gap = Native.SwapPreview(w,sourceSlot,other,Native.Frame(other));
+                }
             }
             else if (options.Preview || choices != null || steps != 0)
                 gap = SelectGap(w, monitor, p);

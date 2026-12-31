@@ -7,7 +7,7 @@ using System.Reflection;
 
 [assembly: AssemblyTitle("DeskFit")]
 [assembly: AssemblyDescription("Places dragged windows and detached tabs in free space / ドラッグしたウィンドウや切り離したタブを空き領域に配置")]
-[assembly: AssemblyVersion("1.6.0.0")]
+[assembly: AssemblyVersion("1.6.1.0")]
 
 internal sealed partial class DeskFit : ApplicationContext
 {
@@ -20,7 +20,7 @@ internal sealed partial class DeskFit : ApplicationContext
             if (!first)
             {
                 Ui.Language = Preferences.Load().Language;
-                MessageBox.Show(Ui.T("DeskFit は起動中です。旧版をお使いの場合はタスクトレイから終了してください。", "DeskFit is already running. If you are using an older version, exit it from the system tray."), "DeskFit 1.6");
+                MessageBox.Show(Ui.T("DeskFit は起動中です。旧版をお使いの場合はタスクトレイから終了してください。", "DeskFit is already running. If you are using an older version, exit it from the system tray."), "DeskFit 1.6.1");
                 return;
             }
             Application.EnableVisualStyles();
@@ -54,7 +54,7 @@ internal sealed partial class DeskFit : ApplicationContext
         StartInput();
         StartMapTools();
         StartNeighbors();
-        menu.Items.Add("DeskFit 1.6").Enabled = false;
+        menu.Items.Add("DeskFit 1.6.1").Enabled = false;
         settingsItem = menu.Items.Add("", null, delegate { OpenSettings(); });
         tray.DoubleClick += delegate { OpenSettings(); };
         menu.Items.Add(undoItem);
@@ -83,7 +83,7 @@ internal sealed partial class DeskFit : ApplicationContext
 
     string TrayText()
     {
-        return "DeskFit 1.6" + (paused ? Ui.T("　｜　一時停止中", "  |  Paused") : Ui.T("　｜　ダブルクリックで設定", "  |  Double-click for settings"));
+        return "DeskFit 1.6.1" + (paused ? Ui.T("　｜　一時停止中", "  |  Paused") : Ui.T("　｜　ダブルクリックで設定", "  |  Double-click for settings"));
     }
 
     void ApplyLanguage()
